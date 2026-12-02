@@ -204,7 +204,7 @@ public class ParentPortalService {
                 .endOfTerm(cellFor(byType.get(AssessmentType.END_OF_TERM)))
                 .averagePercentage(average)
                 .grade(average != null ? gradeFor(average) : null)
-                .comment(pickComment(byType))
+                .comment(average != null ? commentFor(average) : null)
                 .build();
     }
 
@@ -218,16 +218,15 @@ public class ParentPortalService {
                 .build();
     }
 
-    // Up to 4 candidate comments (one per assessment) collapse into the single "Comment" column
-    // the paper report card has per subject — the most recent/most authoritative assessment's
-    // comment wins over an earlier one.
-    private String pickComment(Map<AssessmentType, Mark> byType) {
-        for (AssessmentType type : List.of(AssessmentType.END_OF_TERM, AssessmentType.MID_TERM,
-                AssessmentType.TEST_2, AssessmentType.TEST_1)) {
-            Mark m = byType.get(type);
-            if (m != null && m.getComment() != null && !m.getComment().isBlank()) return m.getComment();
-        }
-        return null;
+    // The per-subject "Comment" follows the subject's average, not any single assessment's typed
+    // comment, so it always agrees with the grade beside it. Labels match the frontend's
+    // DEFAULT_BANDS (src/lib/grading.ts) so the portal and the printed report card read the same.
+    private String commentFor(double percentage) {
+        if (percentage >= 90) return "Excellent";
+        if (percentage >= 75) return "Very Good";
+        if (percentage >= 60) return "Good";
+        if (percentage >= 50) return "Pass";
+        return "Needs Improvement";
     }
 
     // A pupil's term average = mean of their subjects' own averages (not sum-of-scores, since
