@@ -47,8 +47,10 @@ public class PupilController {
     }
 
     @GetMapping("/all")
-    public List<Pupil> all(Authentication auth) {
-        List<Pupil> all = pupilService.getAll();
+    public List<Pupil> all(@RequestParam(required = false) UUID academicYearId, Authentication auth) {
+        List<Pupil> all = academicYearId != null
+                ? pupilService.getAllForYear(academicYearId)
+                : pupilService.getAll();
         Set<UUID> scope = scopeService.restrictedClassIds(auth);
         if (scope == null) return all;
         return all.stream().filter(p -> p.getSchoolClass() != null && scope.contains(p.getSchoolClass().getId())).toList();
@@ -65,9 +67,12 @@ public class PupilController {
     }
 
     @GetMapping("/class/{classId}")
-    public List<Pupil> getByClass(@PathVariable UUID classId, Authentication auth) {
+    public List<Pupil> getByClass(
+            @PathVariable UUID classId, @RequestParam(required = false) UUID academicYearId, Authentication auth) {
         scopeService.assertInScope(scopeService.restrictedClassIds(auth), classId);
-        return pupilService.getByClass(classId);
+        return academicYearId != null
+                ? pupilService.getByClassForYear(classId, academicYearId)
+                : pupilService.getByClass(classId);
     }
 
     @PreAuthorize("@perm.has('pupils:create')")

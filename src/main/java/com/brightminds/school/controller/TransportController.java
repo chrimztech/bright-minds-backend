@@ -1,5 +1,6 @@
 package com.brightminds.school.controller;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.TransportAssignment;
 import com.brightminds.school.entity.TransportPickupPoint;
 import com.brightminds.school.entity.TransportRoute;
@@ -16,7 +17,10 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -27,6 +31,7 @@ public class TransportController {
     private final TransportPickupPointRepository pointRepo;
     private final VehicleRepository vehicleRepo;
     private final PupilRepository pupilRepo;
+    private final AcademicYearRepository yearRepo;
     private final ClassScopeService scopeService;
     private final FeeAutoBillingService billingService;
 
@@ -61,12 +66,34 @@ public class TransportController {
     @DeleteMapping("/points/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deletePoint(@PathVariable UUID id) { pointRepo.deleteById(id); }
 
     @PreAuthorize("@perm.has('transport:view')")
-    @GetMapping("/assignments") public List<TransportAssignment> assignments(@RequestParam(required = false) UUID routeId, Authentication auth) {
-        List<TransportAssignment> result = routeId != null ? assignRepo.findByRouteId(routeId) : assignRepo.findAll();
+    @GetMapping("/assignments") public List<TransportAssignment> assignments(
+            @RequestParam(required = false) UUID routeId,
+            @RequestParam(required = false) UUID academicYearId,
+            Authentication auth) {
+        List<TransportAssignment> result;
+        if (academicYearId != null) {
+            result = assignmentsForYear(academicYearId);
+            if (routeId != null) result = result.stream().filter(a -> routeId.equals(a.getRoute().getId())).toList();
+        } else {
+            result = routeId != null ? assignRepo.findByRouteIdAndEndedOnIsNull(routeId) : assignRepo.findByEndedOnIsNull();
+        }
         Set<UUID> scope = scopeService.restrictedClassIds(auth);
         if (scope == null) return result;
         return result.stream().filter(a -> a.getPupil().getSchoolClass() != null && scope.contains(a.getPupil().getSchoolClass().getId())).toList();
     }
+
+    // "View as of year X" — same pattern as PupilService.classByPupilForYear: resolve each
+    // pupil's latest assignment tagged with that year (by startedOn), since a pupil can have
+    // more than one row in the same year (e.g. a mid-year route change).
+    private List<TransportAssignment> assignmentsForYear(UUID academicYearId) {
+        Map<UUID, TransportAssignment> latestByPupil = new HashMap<>();
+        for (TransportAssignment a : assignRepo.findByAcademicYearId(academicYearId)) {
+            latestByPupil.merge(a.getPupil().getId(), a,
+                    (x, y) -> y.getStartedOn().isAfter(x.getStartedOn()) ? y : x);
+        }
+        return List.copyOf(latestByPupil.values());
+    }
+
     @PreAuthorize("@perm.has('transport:manage')")
     @PostMapping("/assignments") @ResponseStatus(HttpStatus.CREATED) public TransportAssignment assign(@RequestBody AssignReq req, Authentication auth) {
         var pupil = pupilRepo.findById(req.getPupilId()).orElseThrow(() -> new EntityNotFoundException("Pupil not found"));
@@ -75,9 +102,16 @@ public class TransportController {
         TransportPickupPoint point = req.getPickupPointId() != null
                 ? pointRepo.findById(req.getPickupPointId()).orElseThrow(() -> new EntityNotFoundException("Pickup point not found"))
                 : null;
+        // Close out any existing live assignment for this pupil first — a pupil is only ever
+        // on one route at a time, and this keeps the old row as history instead of leaving two
+        // "current" rows around.
+        assignRepo.findFirstByPupilIdAndEndedOnIsNullOrderByStartedOnDesc(pupil.getId())
+                .ifPresent(prev -> { prev.setEndedOn(LocalDate.now()); assignRepo.save(prev); });
         var saved = assignRepo.save(TransportAssignment.builder().pupil(pupil).route(route)
                 .pickupPointRef(point)
                 .pickupPoint(point != null ? point.getName() : req.getPickupPoint())
+                .academicYear(yearRepo.findByIsCurrentTrue().orElse(null))
+                .startedOn(LocalDate.now())
                 .build());
         billingService.billTransportFee(saved);
         return saved;
@@ -86,7 +120,10 @@ public class TransportController {
     @DeleteMapping("/assignments/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteAssign(@PathVariable UUID id, Authentication auth) {
         TransportAssignment a = assignRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Assignment not found"));
         scopeService.assertInScope(scopeService.restrictedClassIds(auth), a.getPupil().getSchoolClass() != null ? a.getPupil().getSchoolClass().getId() : null);
-        assignRepo.deleteById(id);
+        // Soft-close rather than delete, so this assignment still shows up when viewing a past
+        // year's history — same reasoning as PupilService's class-change handling.
+        a.setEndedOn(LocalDate.now());
+        assignRepo.save(a);
     }
 
     @Data public static class VehicleReq { private String regNo; private String model; private Integer capacity; private String driverName; private String driverPhone; private String notes; }

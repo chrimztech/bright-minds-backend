@@ -107,6 +107,48 @@ public class PupilService {
         return pupilRepo.findBySchoolClassId(classId);
     }
 
+    // "View as of year X" for both the Pupils list and a class roster. SchoolClass rows are
+    // permanent containers a pupil gets re-pointed to on promotion (see PromotionService) —
+    // pupil.getSchoolClass() only ever reflects *today*. PupilEnrollment is the actual
+    // per-year history, so this resolves each pupil's class for that specific year from
+    // there instead, and excludes anyone with no enrollment row in that year at all (not
+    // yet admitted, or already left by then).
+    @Transactional(readOnly = true)
+    public List<Pupil> getAllForYear(UUID academicYearId) {
+        var classByPupil = classByPupilForYear(academicYearId);
+        return pupilRepo.findAll(Sort.by("fullName")).stream()
+                .filter(p -> classByPupil.containsKey(p.getId()))
+                .peek(p -> p.setSchoolClass(classByPupil.get(p.getId())))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<Pupil> getByClassForYear(UUID classId, UUID academicYearId) {
+        var classByPupil = classByPupilForYear(academicYearId);
+        return pupilRepo.findAll(Sort.by("fullName")).stream()
+                .filter(p -> classId.equals(
+                        classByPupil.containsKey(p.getId()) ? classByPupil.get(p.getId()).getId() : null))
+                .peek(p -> p.setSchoolClass(classByPupil.get(p.getId())))
+                .toList();
+    }
+
+    // One pupil can have more than one enrollment row tagged with the same year (e.g. a
+    // mid-year stream change) — the latest by startedOn is the one that was true by the
+    // end of that year, which is what "their class that year" should mean.
+    // Note: the returned Pupil instances below are reassigned a *different* in-memory
+    // schoolClass purely for this read — they are never passed to pupilRepo.save(), so
+    // nothing here is persisted.
+    private java.util.Map<UUID, SchoolClass> classByPupilForYear(UUID academicYearId) {
+        java.util.Map<UUID, PupilEnrollment> latestByPupil = new java.util.HashMap<>();
+        for (PupilEnrollment e : enrollmentRepo.findByAcademicYearId(academicYearId)) {
+            latestByPupil.merge(e.getPupil().getId(), e,
+                    (a, b) -> b.getStartedOn().isAfter(a.getStartedOn()) ? b : a);
+        }
+        java.util.Map<UUID, SchoolClass> result = new java.util.HashMap<>();
+        latestByPupil.forEach((pupilId, enrollment) -> result.put(pupilId, enrollment.getSchoolClass()));
+        return result;
+    }
+
     // Only overwrites a field when the request actually carries a value, so callers that
     // submit a partial payload (e.g. the class-roster quick add/remove) don't silently
     // wipe out fields their form doesn't know about. classId is the exception: it is

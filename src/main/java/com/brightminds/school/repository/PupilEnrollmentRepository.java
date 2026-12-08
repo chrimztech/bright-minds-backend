@@ -12,4 +12,7 @@ public interface PupilEnrollmentRepository extends JpaRepository<PupilEnrollment
     Optional<PupilEnrollment> findFirstByPupilIdAndAcademicYearIdOrderByStartedOnDesc(UUID pupilId, UUID academicYearId);
     Optional<PupilEnrollment> findFirstByPupilIdAndStartedOnLessThanEqualOrderByStartedOnDesc(UUID pupilId, java.time.LocalDate onDate);
     List<PupilEnrollment> findByPupilIdOrderByStartedOnDesc(UUID pupilId);
+    // Backs the "view pupils/classes as of year X" feature — every row tagged with that
+    // year, across every pupil, in one query rather than one lookup per pupil.
+    List<PupilEnrollment> findByAcademicYearId(UUID academicYearId);
 }

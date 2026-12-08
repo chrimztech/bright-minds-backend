@@ -35,6 +35,7 @@ public class FeeController {
     private final PaymentRepository paymentRepo;
     private final PupilRepository pupilRepo;
     private final TermRepository termRepo;
+    private final AcademicYearRepository yearRepo;
     private final SchoolClassRepository classRepo;
     private final AuditService audit;
     private final InvoiceBalanceService invoiceBalanceService;
@@ -87,12 +88,36 @@ public class FeeController {
             @RequestParam(required = false) UUID pupilId,
             @RequestParam(required = false) UUID termId,
             @RequestParam(required = false) UUID classId,
-            @RequestParam(required = false) String grade) {
+            @RequestParam(required = false) String grade,
+            @RequestParam(required = false) UUID academicYearId) {
         List<Invoice> base;
         if (pupilId != null) base = invoiceRepo.findByPupilIdOrderByCreatedAtDesc(pupilId);
         else if (termId != null) base = invoiceRepo.findByTerm_IdOrderByCreatedAtDesc(termId);
         else base = invoiceRepo.findAllByOrderByCreatedAtDesc();
-        return filterByClassAndGrade(base, Invoice::getPupil, classId, grade);
+        base = filterByClassAndGrade(base, Invoice::getPupil, classId, grade);
+        if (academicYearId != null) {
+            base = base.stream()
+                    .filter(i -> i.getTerm() != null && i.getTerm().getAcademicYear() != null
+                            && academicYearId.equals(i.getTerm().getAcademicYear().getId()))
+                    .toList();
+        }
+        return base;
+    }
+
+    // Display-only "balance brought forward" — the total still outstanding on invoices from
+    // before the given year (undated/no-term invoices count as brought-forward too, since they
+    // predate the year-scoping feature). Per product decision this is a computed summary line,
+    // never a mutating opening-balance ledger entry, so it reads live off existing invoices.
+    @GetMapping("/invoices/balance-brought-forward")
+    public BigDecimal balanceBroughtForward(@RequestParam UUID academicYearId) {
+        AcademicYear year = yearRepo.findById(academicYearId)
+                .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+        return invoiceRepo.findAllByOrderByCreatedAtDesc().stream()
+                .filter(i -> i.getTerm() == null || i.getTerm().getAcademicYear() == null
+                        || i.getTerm().getAcademicYear().getEndDate().isBefore(year.getStartDate()))
+                .map(i -> i.getTotal().subtract(i.getPaid()))
+                .filter(b -> b.signum() > 0)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     @GetMapping("/invoices/{id}")

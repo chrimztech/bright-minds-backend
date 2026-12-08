@@ -5,6 +5,7 @@ import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -35,6 +36,19 @@ public class TransportAssignment {
 
     @Builder.Default
     private boolean active = true;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "academic_year_id")
+    private AcademicYear academicYear;
+
+    @Column(name = "started_on")
+    @Builder.Default
+    private LocalDate startedOn = LocalDate.now();
+
+    // Null means still in effect — set when the pupil is reassigned to a different route or
+    // taken off transport, so the row survives as history instead of being hard-deleted.
+    @Column(name = "ended_on")
+    private LocalDate endedOn;
 
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
