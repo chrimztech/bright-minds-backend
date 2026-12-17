@@ -11,6 +11,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -30,6 +31,8 @@ public class ParentPortalService {
     private final AcademicYearRepository academicYearRepo;
     private final PupilEnrollmentRepository enrollmentRepo;
     private final ReportCardRemarkRepository remarkRepo;
+    private final InvoiceRepository invoiceRepo;
+    private final InvoiceBalanceService invoiceBalanceService;
 
     // Assessment types that participate in a term report card's 4-column pivot. Ad-hoc exams
     // (MOCK, OPENER, OTHER) can still exist and carry marks, but they're analysis-only — they
@@ -99,6 +102,18 @@ public class ParentPortalService {
         Guardian guardian = requireGuardian(principal);
         requireLinkedChild(guardian, pupilId);
         return buildReportCards(pupilId);
+    }
+
+    // Same "still outstanding on invoices from before this year" figure shown to staff on
+    // Accounts/Fees, but scoped to just this one child so a parent sees what's actually owed
+    // against their own kid instead of a whole-school total that means nothing to them.
+    public BigDecimal childBalanceBroughtForward(UserDetails principal, UUID pupilId, UUID academicYearId) {
+        Guardian guardian = requireGuardian(principal);
+        requireLinkedChild(guardian, pupilId);
+        AcademicYear year = academicYearRepo.findById(academicYearId)
+                .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+        return invoiceBalanceService.balanceBroughtForward(
+                invoiceRepo.findByPupilIdOrderByCreatedAtDesc(pupilId), year);
     }
 
     private ParentPortalDto.ChildSummary childSummary(Pupil pupil, LocalDate from, LocalDate to) {

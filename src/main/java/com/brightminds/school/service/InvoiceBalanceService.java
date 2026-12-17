@@ -1,5 +1,6 @@
 package com.brightminds.school.service;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.Invoice;
 import com.brightminds.school.entity.enums.InvoiceStatus;
 import com.brightminds.school.repository.InvoiceRepository;
@@ -7,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -28,5 +30,17 @@ public class InvoiceBalanceService {
         else status = InvoiceStatus.PARTIAL;
         invoice.setStatus(status);
         invoiceRepo.save(invoice);
+    }
+
+    // Shared by FeeController's whole-school summary and ParentPortalService's per-pupil one —
+    // total still outstanding on invoices dated before the given year. Display-only: never
+    // mutates anything, just a live sum over whichever invoices the caller passes in.
+    public BigDecimal balanceBroughtForward(List<Invoice> invoices, AcademicYear year) {
+        return invoices.stream()
+                .filter(i -> i.getTerm() == null || i.getTerm().getAcademicYear() == null
+                        || i.getTerm().getAcademicYear().getEndDate().isBefore(year.getStartDate()))
+                .map(i -> i.getTotal().subtract(i.getPaid()))
+                .filter(b -> b.signum() > 0)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 }

@@ -196,6 +196,15 @@ public class GuardianController {
         return portalService.reportCards(principal, pupilId);
     }
 
+    @GetMapping("/me/pupils/{pupilId}/balance-brought-forward")
+    @PreAuthorize("hasRole('PARENT')")
+    public BigDecimal childBalanceBroughtForward(
+            @AuthenticationPrincipal UserDetails principal,
+            @PathVariable UUID pupilId,
+            @RequestParam UUID academicYearId) {
+        return portalService.childBalanceBroughtForward(principal, pupilId, academicYearId);
+    }
+
     @GetMapping("/pupil/{pupilId}")
     @PreAuthorize("@perm.has('guardians:manage')")
     public List<Guardian> byPupil(@PathVariable UUID pupilId) { return repo.findByPupilId(pupilId); }

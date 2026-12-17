@@ -112,12 +112,7 @@ public class FeeController {
     public BigDecimal balanceBroughtForward(@RequestParam UUID academicYearId) {
         AcademicYear year = yearRepo.findById(academicYearId)
                 .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
-        return invoiceRepo.findAllByOrderByCreatedAtDesc().stream()
-                .filter(i -> i.getTerm() == null || i.getTerm().getAcademicYear() == null
-                        || i.getTerm().getAcademicYear().getEndDate().isBefore(year.getStartDate()))
-                .map(i -> i.getTotal().subtract(i.getPaid()))
-                .filter(b -> b.signum() > 0)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return invoiceBalanceService.balanceBroughtForward(invoiceRepo.findAllByOrderByCreatedAtDesc(), year);
     }
 
     @GetMapping("/invoices/{id}")
