@@ -8,6 +8,7 @@ import com.brightminds.school.repository.*;
 import com.brightminds.school.service.GuardianAccountService;
 import com.brightminds.school.service.LencoService;
 import com.brightminds.school.service.ParentPortalService;
+import com.brightminds.school.service.PupilService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.Data;
@@ -23,7 +24,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @RestController @RequestMapping("/guardians") @RequiredArgsConstructor @Tag(name = "Guardians")
 public class GuardianController {
@@ -39,10 +42,24 @@ public class GuardianController {
     private final GuardianAccountService accountService;
     private final GatewayTransactionRepository gatewayRepo;
     private final LencoService lencoService;
+    private final PupilService pupilService;
 
+    // academicYearId, when given, narrows the list to guardians with at least one pupil
+    // enrolled that year (via PupilEnrollment) — so a promoted/left pupil's parent doesn't
+    // linger in a year they're no longer part of, and a newly-promoted pupil's parent
+    // appears in the year they were actually promoted into.
     @GetMapping
     @PreAuthorize("@perm.has('guardians:manage')")
-    public List<Guardian> list() { return repo.findAll(); }
+    public List<Guardian> list(@RequestParam(required = false) UUID academicYearId) {
+        if (academicYearId == null) return repo.findAll();
+        Set<UUID> pupilIds = pupilService.getAllForYear(academicYearId).stream()
+                .map(Pupil::getId).collect(Collectors.toSet());
+        Set<UUID> guardianIds = gpRepo.findAll().stream()
+                .filter(gp -> pupilIds.contains(gp.getPupil().getId()))
+                .map(gp -> gp.getGuardian().getId())
+                .collect(Collectors.toSet());
+        return repo.findAllById(guardianIds);
+    }
 
     @GetMapping("/me")
     @PreAuthorize("hasRole('PARENT')")

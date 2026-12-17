@@ -1,6 +1,8 @@
 package com.brightminds.school.controller;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.HealthRecord;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.HealthRecordRepository;
 import com.brightminds.school.repository.PupilRepository;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -19,10 +21,19 @@ import java.util.UUID;
 public class HealthController {
     private final HealthRecordRepository repo;
     private final PupilRepository pupilRepo;
+    private final AcademicYearRepository yearRepo;
 
-    @GetMapping public List<HealthRecord> list(@RequestParam(required = false) UUID pupilId) {
-        if (pupilId != null) return repo.findByPupilIdOrderByVisitDateDesc(pupilId);
-        return repo.findAll();
+    @GetMapping public List<HealthRecord> list(@RequestParam(required = false) UUID pupilId,
+                                                @RequestParam(required = false) UUID academicYearId) {
+        List<HealthRecord> all = pupilId != null ? repo.findByPupilIdOrderByVisitDateDesc(pupilId) : repo.findAll();
+        if (academicYearId != null) {
+            AcademicYear year = yearRepo.findById(academicYearId)
+                    .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+            all = all.stream().filter(h -> h.getVisitDate() != null
+                    && !h.getVisitDate().isBefore(year.getStartDate())
+                    && !h.getVisitDate().isAfter(year.getEndDate())).toList();
+        }
+        return all;
     }
     @PostMapping @ResponseStatus(HttpStatus.CREATED) public HealthRecord create(@RequestBody HealthRequest req) {
         var pupil = pupilRepo.findById(req.getPupilId()).orElseThrow(() -> new EntityNotFoundException("Pupil not found"));

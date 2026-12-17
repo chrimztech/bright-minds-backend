@@ -1,8 +1,10 @@
 package com.brightminds.school.controller;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.DisciplineRecord;
 import com.brightminds.school.entity.Pupil;
 import com.brightminds.school.entity.enums.DisciplineKind;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.DisciplineRecordRepository;
 import com.brightminds.school.repository.PupilRepository;
 import com.brightminds.school.service.ClassScopeService;
@@ -23,23 +25,37 @@ import java.util.UUID;
 public class DisciplineController {
     private final DisciplineRecordRepository repo;
     private final PupilRepository pupilRepo;
+    private final AcademicYearRepository yearRepo;
     private final ClassScopeService scopeService;
 
     // discipline:view alone (without :manage) previously granted no access at all — every
     // endpoint including this GET was gated behind :manage, so a role deliberately given
     // view-only rights via Roles & Permissions was silently blocked from viewing anything.
     @PreAuthorize("@perm.has('discipline:view') or @perm.has('discipline:manage')")
-    @GetMapping public List<DisciplineRecord> list(@RequestParam(required = false) UUID pupilId, Authentication auth) {
+    @GetMapping public List<DisciplineRecord> list(@RequestParam(required = false) UUID pupilId,
+                                                    @RequestParam(required = false) UUID academicYearId,
+                                                    Authentication auth) {
         Set<UUID> scope = scopeService.restrictedClassIds(auth);
+        List<DisciplineRecord> all;
         if (pupilId != null) {
             Pupil pupil = pupilRepo.findById(pupilId).orElseThrow(() -> new EntityNotFoundException("Pupil not found"));
             scopeService.assertInScope(scope, pupil.getSchoolClass() != null ? pupil.getSchoolClass().getId() : null);
-            return repo.findByPupilIdOrderByOccurredOnDesc(pupilId);
+            all = repo.findByPupilIdOrderByOccurredOnDesc(pupilId);
+        } else {
+            all = repo.findAll();
+            if (scope != null) {
+                all = all.stream().filter(d -> d.getPupil().getSchoolClass() != null
+                        && scope.contains(d.getPupil().getSchoolClass().getId())).toList();
+            }
         }
-        List<DisciplineRecord> all = repo.findAll();
-        if (scope == null) return all;
-        return all.stream().filter(d -> d.getPupil().getSchoolClass() != null
-                && scope.contains(d.getPupil().getSchoolClass().getId())).toList();
+        if (academicYearId != null) {
+            AcademicYear year = yearRepo.findById(academicYearId)
+                    .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+            all = all.stream().filter(d -> d.getOccurredOn() != null
+                    && !d.getOccurredOn().isBefore(year.getStartDate())
+                    && !d.getOccurredOn().isAfter(year.getEndDate())).toList();
+        }
+        return all;
     }
     @PreAuthorize("@perm.has('discipline:manage')")
     @PostMapping @ResponseStatus(HttpStatus.CREATED) public DisciplineRecord create(@RequestBody DisciplineRequest req, Authentication auth) {
