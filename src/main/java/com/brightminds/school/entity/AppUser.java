@@ -54,6 +54,14 @@ public class AppUser {
     @Column(name = "reset_token_expires_at")
     private Instant resetTokenExpiresAt;
 
+    // The academic year this user last chose to view app-wide (dashboard year switcher) —
+    // persisted per-account so it follows them across devices/logins instead of resetting
+    // every session. Null means no preference saved yet (frontend falls back to the current
+    // academic year).
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "selected_academic_year_id")
+    private AcademicYear selectedAcademicYear;
+
     // orphanRemoval is required here, not just cascade=ALL: UserManagementController's
     // role-update endpoint does roles.clear() + re-add on an existing user, and UserRole.user
     // is NOT NULL — without orphanRemoval, Hibernate tries to null out the removed rows'

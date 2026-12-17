@@ -82,6 +82,8 @@ public class AuthService {
                 .roles(roles)
                 .permissions(permissions)
                 .mustChangePassword(details.getUser().isMustChangePassword())
+                .selectedAcademicYearId(details.getUser().getSelectedAcademicYear() != null
+                        ? details.getUser().getSelectedAcademicYear().getId() : null)
                 .build();
     }
 }

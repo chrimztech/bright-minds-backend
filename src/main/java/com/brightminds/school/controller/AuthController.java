@@ -3,7 +3,9 @@ package com.brightminds.school.controller;
 import com.brightminds.school.dto.AuthRequest;
 import com.brightminds.school.dto.AuthResponse;
 import com.brightminds.school.dto.RegisterRequest;
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.AppUser;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.AppUserRepository;
 import com.brightminds.school.service.AuthService;
 import com.brightminds.school.service.RateLimiterService;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/auth")
@@ -34,6 +37,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final AppUserRepository userRepo;
+    private final AcademicYearRepository yearRepo;
     private final PasswordEncoder passwordEncoder;
     private final RateLimiterService rateLimiter;
 
@@ -80,5 +84,29 @@ public class AuthController {
         @NotBlank
         @Size(min = 8)
         private String password;
+    }
+
+    // The app-wide year switcher (dashboard + header) reads/writes this so the choice
+    // follows the user across devices and logins instead of resetting every session.
+    @PutMapping("/me/selected-year")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Set the academic year this user is currently viewing app-wide")
+    public void setSelectedYear(@AuthenticationPrincipal UserDetails principal,
+                                @RequestBody SelectedYearReq req) {
+        AppUser user = userRepo.findByEmail(principal.getUsername())
+                .orElseThrow(() -> new EntityNotFoundException("User not found"));
+        if (req.getAcademicYearId() == null) {
+            user.setSelectedAcademicYear(null);
+        } else {
+            AcademicYear year = yearRepo.findById(req.getAcademicYearId())
+                    .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+            user.setSelectedAcademicYear(year);
+        }
+        userRepo.save(user);
+    }
+
+    @Data
+    public static class SelectedYearReq {
+        private UUID academicYearId;
     }
 }

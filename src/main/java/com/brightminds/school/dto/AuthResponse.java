@@ -17,4 +17,5 @@ public class AuthResponse {
     private List<String> roles;
     private List<String> permissions;
     private boolean mustChangePassword;
+    private UUID selectedAcademicYearId;
 }
