@@ -1,9 +1,11 @@
 package com.brightminds.school.controller;
 
 import com.brightminds.school.dto.PupilRequest;
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.Admission;
 import com.brightminds.school.entity.Pupil;
 import com.brightminds.school.entity.enums.AdmissionStatus;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.AdmissionRepository;
 import com.brightminds.school.repository.SchoolClassRepository;
 import com.brightminds.school.service.PupilService;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -31,12 +34,23 @@ public class AdmissionController {
     private final AdmissionRepository repo;
     private final SchoolClassRepository classRepo;
     private final PupilService pupilService;
+    private final AcademicYearRepository yearRepo;
 
     @PreAuthorize("@perm.has('admissions:view')")
     @GetMapping
-    public List<Admission> list(@RequestParam(required = false) String status) {
-        if (status != null) return repo.findByStatus(AdmissionStatus.valueOf(status.toUpperCase()));
-        return repo.findAll();
+    public List<Admission> list(@RequestParam(required = false) String status,
+                                 @RequestParam(required = false) UUID academicYearId) {
+        List<Admission> all = status != null
+                ? repo.findByStatus(AdmissionStatus.valueOf(status.toUpperCase()))
+                : repo.findAll();
+        if (academicYearId == null) return all;
+        AcademicYear year = yearRepo.findById(academicYearId)
+                .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+        return all.stream().filter(a -> {
+            if (a.getCreatedAt() == null) return false;
+            var d = a.getCreatedAt().atZone(ZoneOffset.UTC).toLocalDate();
+            return !d.isBefore(year.getStartDate()) && !d.isAfter(year.getEndDate());
+        }).toList();
     }
 
     @PreAuthorize("@perm.has('admissions:view')")

@@ -1,7 +1,9 @@
 package com.brightminds.school.controller;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.Event;
 import com.brightminds.school.entity.enums.EventAudience;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.EventRepository;
 import com.brightminds.school.repository.SchoolClassRepository;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -12,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,8 +22,19 @@ import java.util.UUID;
 public class EventController {
     private final EventRepository repo;
     private final SchoolClassRepository classRepo;
+    private final AcademicYearRepository yearRepo;
 
-    @GetMapping public List<Event> list() { return repo.findAllByOrderByStartsAtDesc(); }
+    @GetMapping public List<Event> list(@RequestParam(required = false) UUID academicYearId) {
+        List<Event> all = repo.findAllByOrderByStartsAtDesc();
+        if (academicYearId == null) return all;
+        AcademicYear year = yearRepo.findById(academicYearId)
+                .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+        return all.stream().filter(e -> {
+            if (e.getStartsAt() == null) return false;
+            var d = e.getStartsAt().atZone(ZoneOffset.UTC).toLocalDate();
+            return !d.isBefore(year.getStartDate()) && !d.isAfter(year.getEndDate());
+        }).toList();
+    }
 
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("@perm.has('events:manage')")

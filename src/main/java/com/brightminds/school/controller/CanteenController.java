@@ -26,6 +26,7 @@ public class CanteenController {
     private final CanteenSubscriptionRepository subRepo;
     private final PupilRepository pupilRepo;
     private final TermRepository termRepo;
+    private final AcademicYearRepository yearRepo;
     private final ClassScopeService scopeService;
 
     // canteen:view alone (without :manage) previously granted no access at all — every
@@ -55,10 +56,19 @@ public class CanteenController {
     @DeleteMapping("/plans/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deletePlan(@PathVariable UUID id) { planRepo.deleteById(id); }
 
     @PreAuthorize("@perm.has('canteen:view') or @perm.has('canteen:manage')")
-    @GetMapping("/sales") public List<CanteenSale> sales(@RequestParam(required = false) String date, Authentication auth) {
+    @GetMapping("/sales") public List<CanteenSale> sales(@RequestParam(required = false) String date,
+                                                           @RequestParam(required = false) UUID academicYearId,
+                                                           Authentication auth) {
         List<CanteenSale> result = date != null && !date.isBlank()
                 ? saleRepo.findByServedOn(java.time.LocalDate.parse(date))
                 : saleRepo.findAll();
+        if (academicYearId != null) {
+            AcademicYear year = yearRepo.findById(academicYearId)
+                    .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+            result = result.stream().filter(s -> s.getServedOn() != null
+                    && !s.getServedOn().isBefore(year.getStartDate())
+                    && !s.getServedOn().isAfter(year.getEndDate())).toList();
+        }
         Set<UUID> scope = scopeService.restrictedClassIds(auth);
         if (scope == null) return result;
         // Walk-in sales (no pupil) aren't tied to any class a scoped teacher teaches, so they're

@@ -1,8 +1,10 @@
 package com.brightminds.school.controller;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.FeeItem;
 import com.brightminds.school.entity.Invoice;
 import com.brightminds.school.entity.Pupil;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.FeeItemRepository;
 import com.brightminds.school.repository.InvoiceRepository;
 import com.brightminds.school.repository.PupilRepository;
@@ -37,6 +39,7 @@ public class UniformController {
     private final FeeItemRepository feeItemRepo;
     private final InvoiceRepository invoiceRepo;
     private final PupilRepository pupilRepo;
+    private final AcademicYearRepository yearRepo;
     private final ClassScopeService scopeService;
 
     @PreAuthorize("@perm.has('uniform:view') or @perm.has('uniform:manage')")
@@ -79,8 +82,19 @@ public class UniformController {
     // class-restricted teacher only sees sales for pupils in the class(es) they teach.
     @PreAuthorize("@perm.has('uniform:view') or @perm.has('uniform:manage')")
     @GetMapping("/sales")
-    public List<Invoice> sales(Authentication auth) {
+    public List<Invoice> sales(@RequestParam(required = false) UUID academicYearId, Authentication auth) {
         List<Invoice> all = invoiceRepo.findByFeeItem_CategoryOrderByCreatedAtDesc(CATEGORY);
+        if (academicYearId != null) {
+            AcademicYear year = yearRepo.findById(academicYearId)
+                    .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+            // Matches the Accounts/Sales page's existing createdAt-based year filter (a uniform
+            // sale has no dueDate set by default) rather than introducing a second convention.
+            all = all.stream().filter(inv -> {
+                if (inv.getCreatedAt() == null) return false;
+                var d = inv.getCreatedAt().atZone(java.time.ZoneOffset.UTC).toLocalDate();
+                return !d.isBefore(year.getStartDate()) && !d.isAfter(year.getEndDate());
+            }).toList();
+        }
         Set<UUID> scope = scopeService.restrictedClassIds(auth);
         if (scope == null) return all;
         return all.stream()

@@ -1,6 +1,8 @@
 package com.brightminds.school.controller;
 
+import com.brightminds.school.entity.AcademicYear;
 import com.brightminds.school.entity.Announcement;
+import com.brightminds.school.repository.AcademicYearRepository;
 import com.brightminds.school.repository.AnnouncementRepository;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.persistence.EntityNotFoundException;
@@ -13,6 +15,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -28,10 +31,21 @@ public class AnnouncementController {
             "ROLE_SUPER_ADMIN", "ROLE_ADMIN", "ROLE_HEAD_TEACHER", "ROLE_DEPUTY_HEAD");
 
     private final AnnouncementRepository repo;
+    private final AcademicYearRepository yearRepo;
 
     @GetMapping
-    public List<Announcement> list(@AuthenticationPrincipal UserDetails principal) {
+    public List<Announcement> list(@AuthenticationPrincipal UserDetails principal,
+                                    @RequestParam(required = false) UUID academicYearId) {
         List<Announcement> all = repo.findAllByOrderByCreatedAtDesc();
+        if (academicYearId != null) {
+            AcademicYear year = yearRepo.findById(academicYearId)
+                    .orElseThrow(() -> new EntityNotFoundException("Academic year not found"));
+            all = all.stream().filter(a -> {
+                if (a.getCreatedAt() == null) return false;
+                var d = a.getCreatedAt().atZone(ZoneOffset.UTC).toLocalDate();
+                return !d.isBefore(year.getStartDate()) && !d.isAfter(year.getEndDate());
+            }).toList();
+        }
         if (principal == null) return all;
         Set<String> authorities = principal.getAuthorities().stream()
                 .map(a -> a.getAuthority()).collect(Collectors.toSet());
