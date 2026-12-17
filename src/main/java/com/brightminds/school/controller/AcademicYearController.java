@@ -29,6 +29,12 @@ public class AcademicYearController {
         return yearRepo.save(AcademicYear.builder().name(req.getName()).startDate(req.getStartDate()).endDate(req.getEndDate()).isCurrent(req.isCurrent()).build()); }
     @PreAuthorize("@perm.has('academic_years:manage')")
     @DeleteMapping("/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteYear(@PathVariable UUID id) { yearRepo.deleteById(id); }
+    @PreAuthorize("@perm.has('academic_years:manage')")
+    @PutMapping("/{id}") public AcademicYear updateYear(@PathVariable UUID id, @RequestBody YearRequest req) {
+        AcademicYear year = yearRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Year not found"));
+        year.setName(req.getName()); year.setStartDate(req.getStartDate()); year.setEndDate(req.getEndDate()); year.setCurrent(req.isCurrent());
+        return yearRepo.save(year);
+    }
 
     @GetMapping("/{yearId}/terms") public List<Term> listTerms(@PathVariable UUID yearId) { return termRepo.findByAcademicYearId(yearId); }
     @PreAuthorize("@perm.has('academic_years:manage')")
@@ -38,6 +44,12 @@ public class AcademicYearController {
     @GetMapping("/terms") public List<Term> allTerms() { return termRepo.findAll(); }
     @PreAuthorize("@perm.has('academic_years:manage')")
     @DeleteMapping("/terms/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteTerm(@PathVariable UUID id) { termRepo.deleteById(id); }
+    @PreAuthorize("@perm.has('academic_years:manage')")
+    @PutMapping("/terms/{id}") public Term updateTerm(@PathVariable UUID id, @RequestBody TermRequest req) {
+        Term term = termRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Term not found"));
+        term.setName(req.getName()); term.setStartDate(req.getStartDate()); term.setEndDate(req.getEndDate()); term.setCurrent(req.isCurrent());
+        return termRepo.save(term);
+    }
 
     @Data public static class YearRequest {
         private String name; private LocalDate startDate; private LocalDate endDate;

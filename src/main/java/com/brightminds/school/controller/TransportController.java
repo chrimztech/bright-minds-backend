@@ -43,6 +43,13 @@ public class TransportController {
                 .driverName(req.getDriverName()).driverPhone(req.getDriverPhone()).notes(req.getNotes()).build()); }
     @PreAuthorize("@perm.has('transport:manage')")
     @DeleteMapping("/vehicles/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteVehicle(@PathVariable UUID id) { vehicleRepo.deleteById(id); }
+    @PreAuthorize("@perm.has('transport:manage')")
+    @PutMapping("/vehicles/{id}") public Vehicle updateVehicle(@PathVariable UUID id, @RequestBody VehicleReq req) {
+        Vehicle v = vehicleRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Vehicle not found"));
+        v.setRegNo(req.getRegNo()); v.setModel(req.getModel()); v.setCapacity(req.getCapacity());
+        v.setDriverName(req.getDriverName()); v.setDriverPhone(req.getDriverPhone()); v.setNotes(req.getNotes());
+        return vehicleRepo.save(v);
+    }
 
     @PreAuthorize("@perm.has('transport:view')")
     @GetMapping("/routes") public List<TransportRoute> routes() { return routeRepo.findAll(); }
@@ -54,6 +61,13 @@ public class TransportController {
     }
     @PreAuthorize("@perm.has('transport:manage')")
     @DeleteMapping("/routes/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deleteRoute(@PathVariable UUID id) { routeRepo.deleteById(id); }
+    @PreAuthorize("@perm.has('transport:manage')")
+    @PutMapping("/routes/{id}") public TransportRoute updateRoute(@PathVariable UUID id, @RequestBody RouteReq req) {
+        TransportRoute route = routeRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Route not found"));
+        route.setName(req.getName()); route.setPickupPoints(req.getPickupPoints()); route.setFee(req.getFee());
+        route.setVehicle(req.getVehicleId() != null ? vehicleRepo.findById(req.getVehicleId()).orElse(null) : null);
+        return routeRepo.save(route);
+    }
 
     @PreAuthorize("@perm.has('transport:view')")
     @GetMapping("/routes/{routeId}/points") public List<TransportPickupPoint> points(@PathVariable UUID routeId) { return pointRepo.findByRouteId(routeId); }

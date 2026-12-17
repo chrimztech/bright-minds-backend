@@ -48,6 +48,14 @@ public class DocumentController {
         repo.deleteById(id);
     }
 
+    @PreAuthorize("@perm.has('documents:manage')")
+    @PutMapping("/{id}")
+    public Document update(@PathVariable UUID id, @RequestBody DocReq req) {
+        Document doc = repo.findById(id).orElseThrow(() -> new EntityNotFoundException("Document not found"));
+        doc.setTitle(req.getTitle()); doc.setUrl(req.getUrl()); doc.setCategory(req.getCategory()); doc.setDescription(req.getDescription());
+        return repo.save(doc);
+    }
+
     @Data
     public static class DocReq {
         private String title, url, category, description;

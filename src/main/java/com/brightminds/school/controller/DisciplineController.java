@@ -57,6 +57,16 @@ public class DisciplineController {
         scopeService.assertInScope(scopeService.restrictedClassIds(auth), d.getPupil().getSchoolClass() != null ? d.getPupil().getSchoolClass().getId() : null);
         repo.deleteById(id);
     }
+    @PreAuthorize("@perm.has('discipline:manage')")
+    @PutMapping("/{id}") public DisciplineRecord update(@PathVariable UUID id, @RequestBody DisciplineRequest req, Authentication auth) {
+        DisciplineRecord d = repo.findById(id).orElseThrow(() -> new EntityNotFoundException("Record not found"));
+        scopeService.assertInScope(scopeService.restrictedClassIds(auth), d.getPupil().getSchoolClass() != null ? d.getPupil().getSchoolClass().getId() : null);
+        if (req.getKind() != null) d.setKind(req.getKind());
+        d.setDescription(req.getDescription()); d.setActionTaken(req.getActionTaken());
+        if (req.getOccurredOn() != null) d.setOccurredOn(req.getOccurredOn());
+        d.setPoints(req.getPoints());
+        return repo.save(d);
+    }
 
     @Data public static class DisciplineRequest {
         private UUID pupilId; private DisciplineKind kind; private String description;
