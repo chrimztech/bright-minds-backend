@@ -34,9 +34,20 @@ public class Payslip {
     @Builder.Default
     private BigDecimal allowances = BigDecimal.ZERO;
 
+    // JSON array of {label, amount} — the breakdown behind the `allowances` total above (e.g.
+    // Transport, Housing). Null/empty for older payslips recorded before itemization existed,
+    // or ones a user chose to enter as a single flat figure.
+    @Column(name = "allowance_items", columnDefinition = "TEXT")
+    private String allowanceItems;
+
     @Column(nullable = false, precision = 12, scale = 2)
     @Builder.Default
     private BigDecimal deductions = BigDecimal.ZERO;
+
+    // JSON array of {label, amount} — the breakdown behind the `deductions` total above (e.g.
+    // NAPSA, salary advance), separate from the statutory `tax` (PAYE) figure below.
+    @Column(name = "deduction_items", columnDefinition = "TEXT")
+    private String deductionItems;
 
     @Column(nullable = false, precision = 12, scale = 2)
     @Builder.Default

@@ -21,6 +21,7 @@ import java.time.LocalDate;
 import java.util.Locale;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -116,8 +117,17 @@ public class PupilService {
     @Transactional(readOnly = true)
     public List<Pupil> getAllForYear(UUID academicYearId) {
         var classByPupil = classByPupilForYear(academicYearId);
+        // A pupil who was never assigned to any class gets no PupilEnrollment row at all (see
+        // createEnrollment()/create() below), so the filter above would hide them from every
+        // year's roster forever — a permanent "ghost" nobody could find to fix. For the current
+        // year only (a past year genuinely has no history for them) surface them anyway, with
+        // no class, so the super admin can see and allocate them.
+        boolean isCurrentYear = yearRepo.findByIsCurrentTrue()
+                .map(y -> y.getId().equals(academicYearId)).orElse(false);
+        Set<UUID> everEnrolled = isCurrentYear ? enrollmentRepo.pupilIdsEverEnrolled() : Set.of();
         return pupilRepo.findAll(Sort.by("fullName")).stream()
-                .filter(p -> classByPupil.containsKey(p.getId()))
+                .filter(p -> classByPupil.containsKey(p.getId())
+                        || (isCurrentYear && !everEnrolled.contains(p.getId())))
                 .peek(p -> p.setSchoolClass(classByPupil.get(p.getId())))
                 .toList();
     }

@@ -9,6 +9,7 @@ import com.brightminds.school.repository.PayrollPeriodRepository;
 import com.brightminds.school.repository.PayslipRepository;
 import com.brightminds.school.repository.StaffRepository;
 import com.brightminds.school.service.AuditService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.Data;
@@ -33,6 +34,7 @@ public class PayrollController {
     private final StaffRepository staffRepo;
     private final ExpenseRepository expenseRepo;
     private final AuditService audit;
+    private final ObjectMapper objectMapper;
 
     // payroll:view alone (without :manage) previously granted no access at all — every
     // endpoint including these GETs was gated behind :manage, so a role deliberately given
@@ -125,11 +127,18 @@ public class PayrollController {
     public Payslip createPayslip(@RequestBody PayslipRequest req) {
         var staff = staffRepo.findById(req.getStaffId()).orElseThrow(() -> new EntityNotFoundException("Staff not found"));
         var period = periodRepo.findById(req.getPeriodId()).orElseThrow(() -> new EntityNotFoundException("Period not found"));
-        BigDecimal net = req.getBasic().add(req.getAllowances()).subtract(req.getDeductions()).subtract(req.getTax());
+        // Itemized lines (if supplied) are the source of truth for the total — the lump-sum
+        // field is only used as-is when the caller didn't break it down into named lines.
+        BigDecimal allowances = hasItems(req.getAllowanceItems()) ? sumItems(req.getAllowanceItems()) : req.getAllowances();
+        BigDecimal deductions = hasItems(req.getDeductionItems()) ? sumItems(req.getDeductionItems()) : req.getDeductions();
+        BigDecimal net = req.getBasic().add(allowances).subtract(deductions).subtract(req.getTax());
         return payslipRepo.save(Payslip.builder()
                 .staff(staff).period(period)
-                .basic(req.getBasic()).allowances(req.getAllowances())
-                .deductions(req.getDeductions()).tax(req.getTax())
+                .basic(req.getBasic()).allowances(allowances)
+                .allowanceItems(toJson(req.getAllowanceItems()))
+                .deductions(deductions)
+                .deductionItems(toJson(req.getDeductionItems()))
+                .tax(req.getTax())
                 .netPay(net).notes(req.getNotes())
                 .build());
     }
@@ -140,14 +149,44 @@ public class PayrollController {
         Payslip p = payslipRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Payslip not found"));
         BigDecimal oldNet = p.getNetPay();
         if (req.getBasic() != null) p.setBasic(req.getBasic());
-        if (req.getAllowances() != null) p.setAllowances(req.getAllowances());
-        if (req.getDeductions() != null) p.setDeductions(req.getDeductions());
+        if (hasItems(req.getAllowanceItems())) {
+            p.setAllowanceItems(toJson(req.getAllowanceItems()));
+            p.setAllowances(sumItems(req.getAllowanceItems()));
+        } else if (req.getAllowances() != null) {
+            p.setAllowances(req.getAllowances());
+            p.setAllowanceItems(null);
+        }
+        if (hasItems(req.getDeductionItems())) {
+            p.setDeductionItems(toJson(req.getDeductionItems()));
+            p.setDeductions(sumItems(req.getDeductionItems()));
+        } else if (req.getDeductions() != null) {
+            p.setDeductions(req.getDeductions());
+            p.setDeductionItems(null);
+        }
         if (req.getTax() != null) p.setTax(req.getTax());
         if (req.getNotes() != null) p.setNotes(req.getNotes());
         p.setNetPay(p.getBasic().add(p.getAllowances()).subtract(p.getDeductions()).subtract(p.getTax()));
         audit.log("CORRECT_PAYSLIP", "Payslip", id.toString(),
                 "net pay " + oldNet + " -> " + p.getNetPay() + " (staff " + p.getStaff().getFullName() + ")");
         return payslipRepo.save(p);
+    }
+
+    private boolean hasItems(List<LineItem> items) {
+        return items != null && !items.isEmpty();
+    }
+
+    private BigDecimal sumItems(List<LineItem> items) {
+        return items.stream().map(i -> i.getAmount() == null ? BigDecimal.ZERO : i.getAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private String toJson(List<LineItem> items) {
+        if (!hasItems(items)) return null;
+        try {
+            return objectMapper.writeValueAsString(items);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid line items: " + e.getMessage());
+        }
     }
 
     @PreAuthorize("@perm.has('payroll:reverse')")
@@ -172,8 +211,15 @@ public class PayrollController {
         private UUID periodId;
         private BigDecimal basic = BigDecimal.ZERO;
         private BigDecimal allowances = BigDecimal.ZERO;
+        private List<LineItem> allowanceItems;
         private BigDecimal deductions = BigDecimal.ZERO;
+        private List<LineItem> deductionItems;
         private BigDecimal tax = BigDecimal.ZERO;
         private String notes;
+    }
+
+    @Data public static class LineItem {
+        private String label;
+        private BigDecimal amount;
     }
 }

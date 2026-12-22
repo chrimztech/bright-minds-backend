@@ -89,7 +89,8 @@ public class FeeController {
             @RequestParam(required = false) UUID termId,
             @RequestParam(required = false) UUID classId,
             @RequestParam(required = false) String grade,
-            @RequestParam(required = false) UUID academicYearId) {
+            @RequestParam(required = false) UUID academicYearId,
+            @RequestParam(required = false) String category) {
         List<Invoice> base;
         if (pupilId != null) base = invoiceRepo.findByPupilIdOrderByCreatedAtDesc(pupilId);
         else if (termId != null) base = invoiceRepo.findByTerm_IdOrderByCreatedAtDesc(termId);
@@ -99,6 +100,15 @@ public class FeeController {
             base = base.stream()
                     .filter(i -> i.getTerm() != null && i.getTerm().getAcademicYear() != null
                             && academicYearId.equals(i.getTerm().getAcademicYear().getId()))
+                    .toList();
+        }
+        if (category != null) {
+            // An invoice billed from exactly one fee item carries that item's category; a
+            // combined multi-item bill (feeItem left null, see BillClassDialog) has no single
+            // category and is treated as "SCHOOL_FEE" — matching how it's already labelled
+            // for display ("defaults to School fees") in the Fee items catalog UI.
+            base = base.stream()
+                    .filter(i -> category.equals(i.getFeeItem() != null ? i.getFeeItem().getCategory() : "SCHOOL_FEE"))
                     .toList();
         }
         return base;
