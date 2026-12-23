@@ -63,6 +63,12 @@ public class Invoice {
 
     private String description;
 
+    // Set from the fee item's category at creation time, but independent of it afterwards —
+    // an admin can retag any invoice (including one created before this field existed) without
+    // having to link it to an actual FeeItem row, which wouldn't make sense for old combined or
+    // free-text invoices. Null (pre-existing rows with no fee item at all) reads as "SCHOOL_FEE".
+    private String category;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;

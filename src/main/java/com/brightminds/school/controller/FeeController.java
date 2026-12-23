@@ -103,13 +103,7 @@ public class FeeController {
                     .toList();
         }
         if (category != null) {
-            // An invoice billed from exactly one fee item carries that item's category; a
-            // combined multi-item bill (feeItem left null, see BillClassDialog) has no single
-            // category and is treated as "SCHOOL_FEE" — matching how it's already labelled
-            // for display ("defaults to School fees") in the Fee items catalog UI.
-            base = base.stream()
-                    .filter(i -> category.equals(i.getFeeItem() != null ? i.getFeeItem().getCategory() : "SCHOOL_FEE"))
-                    .toList();
+            base = base.stream().filter(i -> category.equals(effectiveCategory(i))).toList();
         }
         return base;
     }
@@ -225,10 +219,48 @@ public class FeeController {
                 .total(req.getTotal() != null ? req.getTotal() : BigDecimal.ZERO)
                 .description(req.getDescription())
                 .dueDate(req.getDueDate())
+                .category(req.getCategory())
                 .build();
         if (req.getTermId() != null) termRepo.findById(req.getTermId()).ifPresent(inv::setTerm);
-        if (req.getFeeItemId() != null) feeItemRepo.findById(req.getFeeItemId()).ifPresent(inv::setFeeItem);
+        if (req.getFeeItemId() != null) {
+            feeItemRepo.findById(req.getFeeItemId()).ifPresent(feeItem -> {
+                inv.setFeeItem(feeItem);
+                if (inv.getCategory() == null) inv.setCategory(feeItem.getCategory());
+            });
+        }
         return invoiceRepo.save(inv);
+    }
+
+    // What a given invoice should be filtered/displayed under — its own category if ever set
+    // (including by the retrospective recategorize endpoints below), else its fee item's, else
+    // the same "SCHOOL_FEE" default an untagged combined bill has always displayed as.
+    private String effectiveCategory(Invoice i) {
+        if (i.getCategory() != null) return i.getCategory();
+        return i.getFeeItem() != null ? i.getFeeItem().getCategory() : "SCHOOL_FEE";
+    }
+
+    // Lets an admin fix up an invoice's category after the fact — e.g. one created before
+    // categories existed, or a combined/free-text invoice that was never linked to a fee item
+    // and so had no category to filter by at all.
+    @PreAuthorize("@perm.has('fees:create')")
+    @PatchMapping("/invoices/{id}/category")
+    public Invoice setInvoiceCategory(@PathVariable UUID id, @RequestBody CategoryRequest req) {
+        Invoice inv = invoiceRepo.findById(id).orElseThrow(() -> new EntityNotFoundException("Invoice not found"));
+        inv.setCategory(req.getCategory());
+        audit.log("SET_INVOICE_CATEGORY", "Invoice", id.toString(),
+                "invoiceNo " + inv.getInvoiceNo() + " -> category " + req.getCategory());
+        return invoiceRepo.save(inv);
+    }
+
+    @PreAuthorize("@perm.has('fees:create')")
+    @PatchMapping("/invoices/category")
+    public List<Invoice> setInvoiceCategoryBulk(@RequestBody BulkCategoryRequest req) {
+        List<Invoice> invoices = invoiceRepo.findAllById(req.getIds());
+        invoices.forEach(i -> i.setCategory(req.getCategory()));
+        List<Invoice> saved = invoiceRepo.saveAll(invoices);
+        audit.log("SET_INVOICE_CATEGORY", "Invoice", invoices.size() + " invoice(s)",
+                "bulk -> category " + req.getCategory());
+        return saved;
     }
 
     // ─── Payments ─────────────────────────────────────────────────────────────
@@ -428,6 +460,16 @@ public class FeeController {
         private BigDecimal total;
         private String description;
         private LocalDate dueDate;
+        private String category;
+    }
+
+    @Data public static class CategoryRequest {
+        private String category;
+    }
+
+    @Data public static class BulkCategoryRequest {
+        private List<UUID> ids;
+        private String category;
     }
 
     @Data public static class PaymentRequest {
