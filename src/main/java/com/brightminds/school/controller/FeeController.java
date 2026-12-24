@@ -401,6 +401,23 @@ public class FeeController {
         return lencoService.initiate(invoice, guardian, req.getAmount(), req.getPhone(), req.getOperator());
     }
 
+    // Staff-initiated equivalent of the parent portal's "Pay all online" — one mobile money
+    // prompt covering every outstanding invoice for this one pupil (unlike the portal version,
+    // which spans all of a guardian's children), still allocated non-School-Fee first per
+    // LencoService.planWaterfall.
+    @PreAuthorize("@perm.has('fees:collect')")
+    @PostMapping("/pupils/{pupilId}/pay-online/aggregate")
+    @ResponseStatus(HttpStatus.CREATED)
+    public GatewayTransaction payOnlineAggregate(@PathVariable UUID pupilId, @RequestBody PayOnlineRequest req) {
+        Guardian guardian = gpRepo.findByPupilId(pupilId).stream()
+                .sorted((a, b) -> Boolean.compare(b.isPrimary(), a.isPrimary()))
+                .map(GuardianPupil::getGuardian)
+                .findFirst()
+                .orElse(null);
+        List<Invoice> outstanding = invoiceRepo.findByPupilIdOrderByCreatedAtDesc(pupilId);
+        return lencoService.initiateAggregate(outstanding, guardian, req.getAmount(), req.getPhone(), req.getOperator());
+    }
+
     @PreAuthorize("@perm.has('fees:collect')")
     @GetMapping("/gateway-transactions/{reference}")
     public GatewayTransaction gatewayTransactionStatus(@PathVariable String reference) {
