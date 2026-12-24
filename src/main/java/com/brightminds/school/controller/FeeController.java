@@ -103,7 +103,7 @@ public class FeeController {
                     .toList();
         }
         if (category != null) {
-            base = base.stream().filter(i -> category.equals(effectiveCategory(i))).toList();
+            base = base.stream().filter(i -> category.equals(i.effectiveCategory())).toList();
         }
         return base;
     }
@@ -229,14 +229,6 @@ public class FeeController {
             });
         }
         return invoiceRepo.save(inv);
-    }
-
-    // What a given invoice should be filtered/displayed under — its own category if ever set
-    // (including by the retrospective recategorize endpoints below), else its fee item's, else
-    // the same "SCHOOL_FEE" default an untagged combined bill has always displayed as.
-    private String effectiveCategory(Invoice i) {
-        if (i.getCategory() != null) return i.getCategory();
-        return i.getFeeItem() != null ? i.getFeeItem().getCategory() : "SCHOOL_FEE";
     }
 
     // Lets an admin fix up an invoice's category after the fact — e.g. one created before

@@ -5,10 +5,13 @@ import com.brightminds.school.entity.Guardian;
 import com.brightminds.school.entity.Invoice;
 import com.brightminds.school.entity.Payment;
 import com.brightminds.school.entity.enums.GatewayTransactionStatus;
+import com.brightminds.school.entity.enums.InvoiceStatus;
 import com.brightminds.school.entity.enums.PaymentMethod;
 import com.brightminds.school.entity.enums.PaymentStatus;
 import com.brightminds.school.repository.GatewayTransactionRepository;
+import com.brightminds.school.repository.InvoiceRepository;
 import com.brightminds.school.repository.PaymentRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityNotFoundException;
@@ -54,6 +57,7 @@ public class LencoService {
 
     private final GatewayTransactionRepository gatewayRepo;
     private final PaymentRepository paymentRepo;
+    private final InvoiceRepository invoiceRepo;
     private final InvoiceBalanceService invoiceBalanceService;
     private final AuditService audit;
     private final RestTemplate restTemplate = new RestTemplate();
@@ -124,6 +128,71 @@ public class LencoService {
         return gatewayRepo.save(tx);
     }
 
+    // One mobile money charge covering several outstanding invoices at once — a parent paying
+    // their whole family's balance in a single prompt instead of one per invoice. `candidates`
+    // should already be scoped to this guardian's own pupils (the caller's job, for security);
+    // this only decides *which* of those invoices the amount gets applied to and in what order.
+    public GatewayTransaction initiateAggregate(List<Invoice> candidates, Guardian guardian, BigDecimal amount, String phone, String operator) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Amount must be greater than zero");
+        }
+        List<Allocation> plan = planWaterfall(candidates, amount);
+        BigDecimal planned = plan.stream().map(Allocation::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (plan.isEmpty() || planned.signum() <= 0) {
+            throw new IllegalArgumentException("There is no outstanding balance to pay.");
+        }
+        if (planned.compareTo(amount) < 0) {
+            throw new IllegalArgumentException(
+                    "Amount exceeds the total outstanding balance of " + planned.toPlainString());
+        }
+
+        GatewayTransaction tx = initiate(null, guardian, amount, phone, operator);
+        tx.setAllocations(writeAllocations(plan));
+        return gatewayRepo.save(tx);
+    }
+
+    // Non-school-fee items first, School Fee last (per-category priority), oldest invoice first
+    // within each tier — e.g. a report book, registration and food invoice all clear before the
+    // school fees invoice gets anything. Stops as soon as the amount is used up.
+    private List<Allocation> planWaterfall(List<Invoice> candidates, BigDecimal amount) {
+        List<Invoice> ordered = candidates.stream()
+                .filter(i -> i.getStatus() == InvoiceStatus.UNPAID || i.getStatus() == InvoiceStatus.PARTIAL)
+                .filter(i -> i.getTotal().subtract(i.getPaid()).signum() > 0)
+                .sorted(java.util.Comparator
+                        .comparing((Invoice i) -> "SCHOOL_FEE".equals(i.effectiveCategory()))
+                        .thenComparing(Invoice::getCreatedAt))
+                .toList();
+
+        List<Allocation> plan = new java.util.ArrayList<>();
+        BigDecimal remaining = amount;
+        for (Invoice inv : ordered) {
+            if (remaining.signum() <= 0) break;
+            BigDecimal balance = inv.getTotal().subtract(inv.getPaid());
+            BigDecimal take = balance.min(remaining);
+            plan.add(new Allocation(inv.getId(), take));
+            remaining = remaining.subtract(take);
+        }
+        return plan;
+    }
+
+    private String writeAllocations(List<Allocation> plan) {
+        try {
+            return objectMapper.writeValueAsString(plan);
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not record payment allocation plan", e);
+        }
+    }
+
+    private List<Allocation> readAllocations(String json) {
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<Allocation>>() {});
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not read payment allocation plan", e);
+        }
+    }
+
+    public record Allocation(UUID invoiceId, BigDecimal amount) {}
+
     // Always re-queries Lenco directly rather than trusting whatever is cached locally — this
     // is what both the parent portal's polling and the webhook handler call, and it's the only
     // place a successful gateway transaction turns into a real, invoice-adjusting Payment.
@@ -167,9 +236,46 @@ public class LencoService {
 
     // The single choke point where a gateway-confirmed collection becomes a real Payment —
     // guarded by paymentId being null so a re-check (polling AND webhook can both land on the
-    // same already-successful transaction) never double-applies the amount to the invoice.
+    // same already-successful transaction) never double-applies the amount to the invoice(s).
     private void confirmAsPayment(GatewayTransaction tx) {
         if (tx.getPaymentId() != null) return;
+        String reference = tx.getLencoReference() != null ? tx.getLencoReference() : tx.getReference();
+        if (tx.getAllocations() != null) {
+            List<Allocation> plan = readAllocations(tx.getAllocations());
+            UUID firstPaymentId = null;
+            for (Allocation a : plan) {
+                Invoice invoice = invoiceRepo.findById(a.invoiceId()).orElse(null);
+                // An invoice vanishing between planning and confirmation (deleted) shouldn't
+                // lose track of real money already collected — skip it, but note it in the audit
+                // trail so the discrepancy is visible rather than silently absorbed.
+                if (invoice == null) {
+                    audit.log("LENCO_PAYMENT_ORPHANED", "GatewayTransaction", tx.getId().toString(),
+                            "Allocation of " + a.amount() + " had no invoice " + a.invoiceId() + " to apply to");
+                    continue;
+                }
+                Payment payment = Payment.builder()
+                        .receiptNo(generateReceiptNo())
+                        .pupil(invoice.getPupil())
+                        .invoice(invoice)
+                        .amount(a.amount())
+                        .method(PaymentMethod.MOBILE_MONEY)
+                        .paidOn(LocalDate.now())
+                        .reference(reference)
+                        .status(PaymentStatus.CONFIRMED)
+                        .submittedBy(tx.getGuardian())
+                        .build();
+                payment = paymentRepo.save(payment);
+                invoiceBalanceService.adjust(invoice, a.amount());
+                if (firstPaymentId == null) firstPaymentId = payment.getId();
+            }
+            tx.setPaymentId(firstPaymentId);
+            gatewayRepo.save(tx);
+            audit.log("LENCO_PAYMENT_CONFIRMED", "GatewayTransaction", tx.getId().toString(),
+                    "Aggregate mobile money via " + tx.getOperator() + ", reference " + tx.getReference()
+                            + ", split across " + plan.size() + " invoice(s), total " + tx.getAmount());
+            return;
+        }
+
         Invoice invoice = tx.getInvoice();
         Payment payment = Payment.builder()
                 .receiptNo(generateReceiptNo())
@@ -178,7 +284,7 @@ public class LencoService {
                 .amount(tx.getAmount())
                 .method(PaymentMethod.MOBILE_MONEY)
                 .paidOn(LocalDate.now())
-                .reference(tx.getLencoReference() != null ? tx.getLencoReference() : tx.getReference())
+                .reference(reference)
                 .status(PaymentStatus.CONFIRMED)
                 .submittedBy(tx.getGuardian())
                 .build();

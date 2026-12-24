@@ -69,6 +69,14 @@ public class Invoice {
     // free-text invoices. Null (pre-existing rows with no fee item at all) reads as "SCHOOL_FEE".
     private String category;
 
+    // Single source of truth for "what category is this invoice" — used for filtering/display
+    // (FeeController) and for ordering the aggregate-payment waterfall (LencoService).
+    @Transient
+    public String effectiveCategory() {
+        if (category != null) return category;
+        return feeItem != null ? feeItem.getCategory() : "SCHOOL_FEE";
+    }
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;

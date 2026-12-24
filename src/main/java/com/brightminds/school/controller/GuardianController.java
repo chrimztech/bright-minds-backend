@@ -155,6 +155,21 @@ public class GuardianController {
         return lencoService.initiate(invoice, g, req.getAmount(), req.getPhone(), req.getOperator());
     }
 
+    // One mobile money prompt covering every outstanding invoice across all of this guardian's
+    // children at once, instead of a separate prompt per invoice — the amount is applied to
+    // non-School-Fee invoices first and School Fee last (see LencoService.planWaterfall).
+    @PostMapping("/me/payments/lenco/aggregate")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('PARENT')")
+    public GatewayTransaction payOnlineAggregate(@AuthenticationPrincipal UserDetails principal, @RequestBody LencoAggregatePaymentRequest req) {
+        Guardian g = portalService.currentGuardian(principal);
+        if (g == null) throw new EntityNotFoundException("Guardian not found");
+        List<UUID> pupilIds = gpRepo.findByGuardianId(g.getId()).stream()
+                .map(gp -> gp.getPupil().getId()).toList();
+        List<Invoice> outstanding = invoiceRepo.findByPupilIdInOrderByCreatedAtDesc(pupilIds);
+        return lencoService.initiateAggregate(outstanding, g, req.getAmount(), req.getPhone(), req.getOperator());
+    }
+
     @GetMapping("/me/payments/lenco/{reference}")
     @PreAuthorize("hasRole('PARENT')")
     public GatewayTransaction lencoPaymentStatus(@AuthenticationPrincipal UserDetails principal, @PathVariable String reference) {
@@ -162,9 +177,11 @@ public class GuardianController {
         if (g == null) throw new EntityNotFoundException("Guardian not found");
         GatewayTransaction tx = gatewayRepo.findByReference(reference)
                 .orElseThrow(() -> new EntityNotFoundException("Payment attempt not found"));
-        boolean ownsChild = gpRepo.findByGuardianId(g.getId()).stream()
-                .anyMatch(gp -> gp.getPupil().getId().equals(tx.getInvoice().getPupil().getId()));
-        if (!ownsChild) throw new IllegalArgumentException("That payment does not belong to your child");
+        // A single-invoice transaction's guardian is always the one who initiated it, same as an
+        // aggregate one (which has no single invoice to check ownership through instead).
+        if (tx.getGuardian() == null || !tx.getGuardian().getId().equals(g.getId())) {
+            throw new IllegalArgumentException("That payment does not belong to your child");
+        }
         return lencoService.checkStatus(reference);
     }
 
@@ -297,6 +314,12 @@ public class GuardianController {
 
     @Data public static class LencoPaymentRequest {
         private UUID invoiceId;
+        private BigDecimal amount;
+        private String phone;
+        private String operator;
+    }
+
+    @Data public static class LencoAggregatePaymentRequest {
         private BigDecimal amount;
         private String phone;
         private String operator;

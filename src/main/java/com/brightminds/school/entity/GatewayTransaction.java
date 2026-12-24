@@ -31,9 +31,17 @@ public class GatewayTransaction {
     @Column(name = "lenco_reference")
     private String lencoReference;
 
+    // Null for an aggregate payment spanning multiple invoices — see `allocations` below.
     @ManyToOne(fetch = FetchType.EAGER)
-    @JoinColumn(name = "invoice_id", nullable = false)
+    @JoinColumn(name = "invoice_id")
     private Invoice invoice;
+
+    // JSON array of {invoiceId, amount} — the waterfall plan decided at initiation time (before
+    // the Lenco charge even completes), so confirmAsPayment knows exactly how to split the one
+    // mobile money collection into one Payment per invoice once it succeeds. Null for a
+    // single-invoice payment (the `invoice` field above is used instead).
+    @Column(columnDefinition = "TEXT")
+    private String allocations;
 
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "guardian_id")
